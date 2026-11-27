@@ -1,0 +1,31 @@
+name: A19 worker (Reels, cards, podcast, e-paper PDF, face check)
+on:
+  schedule:
+    - cron: '7,37 * * * *'   # every 30 minutes
+  workflow_dispatch:
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Any jobs waiting?
+        id: peek
+        run: |
+          pip install -q requests
+          python worker/render.py peek >> "$GITHUB_OUTPUT"
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          A19_TOKEN: ${{ secrets.A19_TOKEN }}
+      - name: Install tools
+        if: steps.peek.outputs.has_jobs == 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg fonts-noto-core
+          pip install -q -r worker/requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Make videos and check photos
+        if: steps.peek.outputs.has_jobs == 'true'
+        run: python worker/render.py
+        env:
+          SITE_URL: ${{ secrets.SITE_URL }}
+          A19_TOKEN: ${{ secrets.A19_TOKEN }}
