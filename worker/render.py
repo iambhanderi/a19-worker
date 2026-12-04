@@ -17,9 +17,22 @@ W, H, FPS = 1080, 1920, 30
 
 
 def api_jobs(peek=False):
-    r = requests.get(f"{SITE}/gh-jobs", params={"token": TOKEN, "peek": "1" if peek else "0"}, headers=UA, timeout=30)
-    r.raise_for_status()
-    return r.json()
+    # Try 3 times — a busy or briefly slow site should not fail the whole run.
+    last = None
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{SITE}/gh-jobs", params={"token": TOKEN, "peek": "1" if peek else "0"}, headers=UA, timeout=60)
+            if r.status_code in (401, 403):
+                raise SystemExit(f"The site refused the token ({r.status_code}). Check the A19_TOKEN secret matches the token on the site.")
+            r.raise_for_status()
+            return r.json()
+        except SystemExit:
+            raise
+        except Exception as e:
+            last = e
+            print(f"  site not answering properly (try {attempt + 1}/3): {e}")
+            time.sleep(20)
+    raise RuntimeError(f"site did not answer after 3 tries: {last}")
 
 
 def send(data, files=None):
@@ -250,7 +263,12 @@ def main():
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "peek":
-        j = api_jobs(peek=True)
-        print("has_jobs=" + ("true" if j.get("count", 0) else "false"))
+        try:
+            j = api_jobs(peek=True)
+            print("has_jobs=" + ("true" if j.get("count", 0) else "false"))
+        except RuntimeError as e:
+            # The site was busy/down: skip this run quietly (no failure email); the next run in 30 minutes tries again.
+            print(f"::warning::Skipped — {e}", file=sys.stderr)
+            print("has_jobs=false")
     else:
         main()
