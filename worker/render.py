@@ -180,6 +180,57 @@ def make_card(job, workdir):
     return path
 
 
+def thumb_html(job):
+    """v5.18: branded 1200x675 headline card for stories without a photo."""
+    esc = html.escape
+    logo = f'<img class="logo" src="{esc(job["logo"])}">' if job.get("logo") else f'<b class="logo-t">{esc(job.get("site", "The Article 19"))}</b>'
+    cat = f'<span class="cat" style="background:{esc(job.get("color", "#c8102e"))}">{esc(job["category"])}</span>' if job.get("category") else ""
+    brk = '<span class="brk">🔴 બ્રેકિંગ</span>' if job.get("breaking") else ""
+    dist = f'📍 {esc(job["district"])}' if job.get("district") else ""
+    return f"""<!doctype html><html><head><meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Gujarati:wght@600;800&display=swap" rel="stylesheet">
+<style>
+*{{margin:0;box-sizing:border-box}}
+body{{width:1200px;height:675px;overflow:hidden;font-family:'Noto Sans Gujarati','FreeSerif',sans-serif;background:#0b1630;color:#fff;position:relative}}
+.top{{height:120px;background:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 48px;border-bottom:8px solid {esc(job.get("color", "#c8102e"))}}}
+.logo{{max-height:84px;max-width:560px}} .logo-t{{font:800 44px sans-serif;color:#0b1630}}
+.cat{{color:#fff;font-weight:800;font-size:34px;padding:8px 26px;border-radius:999px}}
+.mid{{position:absolute;left:56px;right:56px;top:150px;bottom:96px;display:flex;flex-direction:column;justify-content:center}}
+.brk{{align-self:flex-start;background:#c8102e;font-weight:800;font-size:30px;padding:4px 18px;border-radius:8px;margin-bottom:18px}}
+h1{{font-weight:800;line-height:1.38;font-size:64px}}
+.bot{{position:absolute;left:0;right:0;bottom:0;height:72px;background:#c8102e;display:flex;align-items:center;justify-content:space-between;padding:0 48px;font-size:30px;font-weight:600}}
+</style></head><body>
+<div class="top">{logo}{cat}</div>
+<div class="mid">{brk}<h1 id="h">{esc(job["title"])}</h1></div>
+<div class="bot"><span>{dist}</span><span>{esc(job.get("domain", ""))}</span></div>
+<script>
+// shrink the headline until it fits the middle area
+const h = document.getElementById('h'), box = h.parentElement; let fs = 64;
+while (box.scrollHeight > box.clientHeight && fs > 30) {{ fs -= 2; h.style.fontSize = fs + 'px'; }}
+</script></body></html>"""
+
+
+def make_thumbs(jobs):
+    """Render all headline cards with one browser and send each back."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH") or None)
+        pg = b.new_page(viewport={"width": 1200, "height": 675})
+        for job in jobs:
+            with tempfile.TemporaryDirectory() as d:
+                try:
+                    path = os.path.join(d, "thumb.png")
+                    pg.set_content(thumb_html(job), wait_until="networkidle", timeout=30000)
+                    pg.evaluate("document.fonts.ready")
+                    pg.screenshot(path=path, clip={"x": 0, "y": 0, "width": 1200, "height": 675})
+                    with open(path, "rb") as f:
+                        send({"type": "thumb", "article_id": job["id"], "sig": job.get("sig", "")}, {"file": ("thumb.png", f, "image/png")})
+                except Exception as e:
+                    print("  headline card failed:", job["id"], e)
+                    send({"type": "thumb_failed", "article_id": job["id"], "error": str(e)[:300]})
+        b.close()
+
+
 def make_epaper_pdf(job, workdir):
     """Open the e-paper page in a real browser and save it as a print-quality PDF."""
     from playwright.sync_api import sync_playwright
@@ -213,7 +264,7 @@ def main():
     if not SITE or not TOKEN:
         sys.exit("Set the SITE_URL and A19_TOKEN repository secrets.")
     jobs = api_jobs()
-    print(f"{len(jobs.get('videos', []))} videos, {len(jobs.get('cards', []))} cards, {len(jobs.get('faces', []))} face checks, {len(jobs.get('epapers', []))} e-papers")
+    print(f"{len(jobs.get('videos', []))} videos, {len(jobs.get('cards', []))} cards, {len(jobs.get('faces', []))} face checks, {len(jobs.get('epapers', []))} e-papers, {len(jobs.get('thumbs', []))} headline cards")
     for job in jobs.get("videos", []):
         print("video", job["id"], job["title"][:60])
         with tempfile.TemporaryDirectory() as d:
@@ -251,6 +302,9 @@ def main():
                     send({"type": "epaper", "date": job["date"]}, {"file": (f"epaper-{job['date']}.pdf", f, "application/pdf")})
             except Exception as e:
                 print("  e-paper failed:", e)
+    if jobs.get("thumbs"):
+        print(f"{len(jobs['thumbs'])} headline cards")
+        make_thumbs(jobs["thumbs"])
     for job in jobs.get("faces", []):
         with tempfile.TemporaryDirectory() as d:
             try:
