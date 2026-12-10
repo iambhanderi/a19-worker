@@ -1,4 +1,6 @@
 name: A19 backup cron
+# Calls the site's cron every 15 minutes, as a backup to Hostinger's cron job.
+# GitHub sometimes runs scheduled jobs late; that is fine for a backup.
 on:
   schedule:
     - cron: '*/15 * * * *'
@@ -10,8 +12,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Run the site's cron
-        run: curl -fsS --max-time 240 "${{ secrets.CRON_URL }}" | tail -n 20 || echo "Site did not answer"
+      - name: Run the site's cron (only when Hostinger's cron has stopped)
+        # v5.28.20: health.php says STALE when the site's own cron has not run for 45 minutes — only then this backup runs
+        run: |
+          if curl -fsS --max-time 30 "${{ secrets.SITE_URL }}/health.php" | grep -q '^OK'; then echo "Hostinger cron is running — nothing to do"; else curl -fsS --max-time 240 "${{ secrets.CRON_URL }}" | tail -n 20 || echo "Site did not answer"; fi
       - uses: actions/checkout@v4
       - name: Monthly keep-alive commit (GitHub pauses schedules after 60 quiet days)
         run: |
